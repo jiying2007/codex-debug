@@ -29,6 +29,9 @@ test('non-regular Git patch modes are rejected before worktree or snapshot mutat
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-patch-mode-'));
  try{
    execFileSync('git',['init','-q'],{cwd:root});
+   // Keep the fixture byte-exact independently of the runner's global Git config.
+   execFileSync('git',['config','core.autocrlf','false'],{cwd:root});
+   execFileSync('git',['config','core.eol','lf'],{cwd:root});
    execFileSync('git',['config','user.name','fixture'],{cwd:root});
    execFileSync('git',['config','user.email','fixture@example.invalid'],{cwd:root});
    fs.writeFileSync(path.join(root,'original.txt'),'before\n');
