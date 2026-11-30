@@ -208,3 +208,27 @@ test('candidate cannot overwrite the checked-in lock, existing files or dangling
     }
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('malformed or duplicated explicit repair flags cannot fall through to creation',()=>{
+  for(const flag of ['--repair-ruleset-id','--expected-ruleset-updated-at']){
+    assert.throws(()=>parseArgs(['--apply-ruleset','--acknowledge-ruleset-change',flag]),/requires a value/);
+    assert.throws(()=>parseArgs([flag,'--apply-ruleset']),/requires a value/);
+    assert.throws(()=>parseArgs([flag,'123',flag,'456']),/only once/);
+  }
+  assert.throws(()=>validateArgs({...parseArgs(['--repair-ruleset-id','123']),applyRuleset:true,acknowledgeRulesetChange:true}),/updated-at is required/);
+});
+
+test('creation refuses a differently named active main Ruleset and incomplete inventory',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-lock-')),output=path.join(dir,'lock.json');
+  const detail=adminRuleset({name:'Codex Safe main protection',conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}}});
+  try{
+    const runGh=(values)=>{
+      assert.equal(values.includes('POST'),false);
+      if(values[1].includes('?per_page=100'))return JSON.stringify([{id:detail.id,name:detail.name,target:'branch',enforcement:'active'}]);
+      return JSON.stringify(detail);
+    };
+    assert.throws(()=>ensureRuleset(applyArgs(output),runGh),/Existing active main Ruleset/);
+    assert.throws(()=>ensureRuleset(applyArgs(output),()=>JSON.stringify(Array.from({length:100},(_,id)=>({id:id+1})))),/inventory may be truncated/);
+    assert.equal(fs.existsSync(output),false);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

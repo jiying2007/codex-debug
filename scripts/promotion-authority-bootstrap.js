@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {spawnSync}=require('node:child_process');
-const {createGovernanceLock,GITHUB_ACTIONS_INTEGRATION_ID}=require('./promotion-repository-governance');
+const {createGovernanceLock,GITHUB_ACTIONS_INTEGRATION_ID,refPatternMatches,refConditions}=require('./promotion-repository-governance');
 
 const DEFAULT_REPOSITORY='jiying2007/codex-debug';
 const DEFAULT_RULESET_NAME='codex-debug-main-promotion-governance';
@@ -47,8 +47,13 @@ function parseArgs(argv){
     else if(arg==='--verifier-model')out.verifierModel=argv[++i];
     else if(arg==='--provider-mode')out.providerMode=argv[++i];
     else if(arg==='--provider-base-url')out.providerBaseUrl=argv[++i];
-    else if(arg==='--repair-ruleset-id')out.repairRulesetId=argv[++i];
-    else if(arg==='--expected-ruleset-updated-at')out.expectedRulesetUpdatedAt=argv[++i];
+    else if(arg==='--repair-ruleset-id'||arg==='--expected-ruleset-updated-at'){
+      const value=argv[++i];
+      assert.ok(typeof value==='string'&&value.length>0&&!value.startsWith('--'),`${arg} requires a value`);
+      const key=arg==='--repair-ruleset-id'?'repairRulesetId':'expectedRulesetUpdatedAt';
+      assert.equal(out[key],'',`${arg} may be supplied only once`);
+      out[key]=value;
+    }
     else if(arg==='--apply-ruleset')out.applyRuleset=true;
     else if(arg==='--acknowledge-ruleset-change')out.acknowledgeRulesetChange=true;
     else if(arg==='--trigger-calibration')out.triggerCalibration=true;
@@ -120,6 +125,7 @@ function dryRunPlan(args){
 function listRulesets(repository,runGh){
   const data=parseJson(runGh(['api',`repos/${repository}/rulesets?per_page=100`]),'ruleset list');
   assert.ok(Array.isArray(data),'ruleset list must be an array');
+  assert.ok(data.length<100,'Ruleset inventory may be truncated; explicitly identify an existing Ruleset by id');
   return data;
 }
 
@@ -197,15 +203,24 @@ function ensureRuleset(args,runGh=defaultRunGh){
   if(args.repairRulesetId){
     ({detail,updated}=repairExistingRuleset(args,runGh));
   }else{
-  const summaries=listRulesets(args.repository,runGh);
-  let summary=exactNamedRuleset(summaries,args.rulesetName);
-  if(!summary){
-    const payload=rulesetPayload({name:args.rulesetName,requiredCheck:args.requiredCheck});
-    const createdBody=parseJson(runGh(['api','--method','POST',`repos/${args.repository}/rulesets`,'--input','-'],{input:`${JSON.stringify(payload)}\n`}),'ruleset create');
-    assert.ok(Number.isInteger(Number(createdBody?.id))&&Number(createdBody.id)>0,'created ruleset did not return an id');
-    summary=createdBody;created=true;
-  }
-  detail=fetchRuleset(args.repository,summary.id,runGh);
+    const summaries=listRulesets(args.repository,runGh);
+    let summary=exactNamedRuleset(summaries,args.rulesetName);
+    if(!summary){
+      for(const item of summaries){
+        if(item?.target!=='branch'||item?.enforcement!=='active')continue;
+        const existing=fetchRuleset(args.repository,item.id,runGh),{include,exclude}=refConditions(existing);
+        // Treat a dynamic default target conservatively as potential main
+        // protection rather than creating an accidental parallel Ruleset.
+        if(include.some(p=>refPatternMatches(p,'refs/heads/main','main'))&&!exclude.some(p=>p!=='~DEFAULT_BRANCH'&&refPatternMatches(p,'refs/heads/main','main'))){
+          throw new Error(`Existing active main Ruleset ${existing.id}; explicitly select it by name or use --repair-ruleset-id`);
+        }
+      }
+      const payload=rulesetPayload({name:args.rulesetName,requiredCheck:args.requiredCheck});
+      const createdBody=parseJson(runGh(['api','--method','POST',`repos/${args.repository}/rulesets`,'--input','-'],{input:`${JSON.stringify(payload)}\n`}),'ruleset create');
+      assert.ok(Number.isInteger(Number(createdBody?.id))&&Number(createdBody.id)>0,'created ruleset did not return an id');
+      summary=createdBody;created=true;
+    }
+    detail=fetchRuleset(args.repository,summary.id,runGh);
   }
   assert.equal(String(detail.name||''),args.rulesetName,'live ruleset name changed unexpectedly');
   assert.equal(detail.source_type,'Repository','Governance Lock requires a repository-owned Ruleset');

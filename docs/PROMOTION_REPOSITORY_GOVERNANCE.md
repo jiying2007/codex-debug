@@ -80,6 +80,8 @@ This operation is fail closed:
 
 - a same-name existing Ruleset is validated and never silently patched;
 - multiple same-name Rulesets are rejected as ambiguous;
+- if a differently named active Ruleset already covers (or dynamically targets) main, creation refuses; explicitly select its name or use the in-place repair path;
+- an inventory that may be truncated is rejected rather than assuming the Ruleset is absent;
 - a hidden, malformed or non-empty `bypass_actors` surface is rejected;
 - dynamic `~DEFAULT_BRANCH` targeting is rejected; promotion requires stable explicit main coverage;
 - a `CI Gate` entry with no expected source, the wrong `integration_id`, or duplicate matching entries is rejected;
