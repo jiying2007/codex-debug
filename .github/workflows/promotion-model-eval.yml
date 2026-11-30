@@ -79,6 +79,7 @@ jobs:
         env:
           PROVIDER_MODE: ${{ inputs.provider_mode }}
           PROVIDER_BASE_URL: ${{ inputs.provider_base_url }}
+          APPROVED_PROVIDER_BASE_URL: ${{ vars.CODEX_DEBUG_CANARY_PROVIDER_BASE_URL }}
         shell: bash
         run: |
           set -euo pipefail
@@ -96,6 +97,10 @@ jobs:
               }
               node -e "const u=new URL(process.argv[1]);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)process.exit(2)" "$PROVIDER_BASE_URL" || {
                 echo 'openai-compatible promotion calibration requires a credential-free HTTPS base URL without query/fragment.' >&2
+                exit 2
+              }
+              test -n "$APPROVED_PROVIDER_BASE_URL" && test "$PROVIDER_BASE_URL" = "$APPROVED_PROVIDER_BASE_URL" || {
+                echo 'openai-compatible promotion calibration requires the exact repository-admin configured CODEX_DEBUG_CANARY_PROVIDER_BASE_URL.' >&2
                 exit 2
               }
               ;;
@@ -143,13 +148,13 @@ jobs:
           test -s PROMOTION_CORPUS_QUALIFICATION.json
       - name: Record historical live-model evaluation
         env:
-          CODEX_DEBUG_PROVIDER_API_KEY: ${{ secrets.CODEX_DEBUG_CANARY_PROVIDER_API_KEY || secrets.CODEX_DEBUG_CANARY_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}
+          CODEX_DEBUG_PROVIDER_API_KEY: ${{ inputs.provider_mode == 'openai' && secrets.CODEX_DEBUG_CANARY_OPENAI_API_KEY || inputs.provider_mode == 'openai-compatible' && secrets.CODEX_DEBUG_CANARY_PROVIDER_API_KEY || '' }}
           PROMOTION_MODE: ${{ inputs.promotion_mode }}
         shell: bash
         run: |
           set -euo pipefail
           test -n "${CODEX_DEBUG_PROVIDER_API_KEY:-}" || {
-            echo 'CODEX_DEBUG_CANARY_PROVIDER_API_KEY (preferred), CODEX_DEBUG_CANARY_OPENAI_API_KEY, or OPENAI_API_KEY is unavailable; refusing live promotion evaluation.' >&2
+            echo 'Dedicated credential for the selected promotion canary provider is unavailable; refusing live promotion evaluation. Configure CODEX_DEBUG_CANARY_OPENAI_API_KEY for openai or CODEX_DEBUG_CANARY_PROVIDER_API_KEY for openai-compatible.' >&2
             exit 2
           }
           case "$CODEX_DEBUG_PROVIDER_MODE" in

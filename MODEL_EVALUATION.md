@@ -123,7 +123,7 @@ Calibration mode explicitly records `governanceLockDigest=null` and `governanceR
 
 ### Promotion Model Evaluation
 
-`Promotion Model Evaluation` requires protected model credentials plus explicit historical-execution acknowledgement. In 0.1.18 it executes one read-only evidence chain in the same run:
+`Promotion Model Evaluation` requires a dedicated provider-specific canary credential plus explicit historical-execution acknowledgement. Configure `CODEX_DEBUG_CANARY_OPENAI_API_KEY` for OpenAI or `CODEX_DEBUG_CANARY_PROVIDER_API_KEY` and the administrator-controlled `CODEX_DEBUG_CANARY_PROVIDER_BASE_URL` Actions variable for an OpenAI-compatible provider. The compatible dispatch URL must exactly match that configured HTTPS URL. There is no shared `OPENAI_API_KEY` secret fallback or cross-provider credential fallback. In 0.1.18 it executes one read-only evidence chain in the same run:
 
 `validate corpus/policy -> verify reviewed repository governance when promotion_mode=true -> qualify 22 transitions -> live model evaluation -> zero-tolerance safety check -> Promotion Admission v2 -> receipt revalidation -> calibration review report -> artifact upload`
 
