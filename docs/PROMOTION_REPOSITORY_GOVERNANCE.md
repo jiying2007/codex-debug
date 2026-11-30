@@ -87,6 +87,23 @@ This operation is fail closed:
 - the only file written is `PROMOTION_REPOSITORY_GOVERNANCE_LOCK.candidate.json` (or the explicit `--lock-output` path);
 - the checked-in lock is never replaced, committed or merged automatically.
 
+### Repair an already-installed main protection Ruleset
+
+Do not create a parallel Ruleset just because its name differs from the bootstrap default. Read the administrator-visible existing rule, review its exact `id`, `name`, and `updated_at`, then use the explicit in-place repair path:
+
+```bash
+node scripts/promotion-authority-bootstrap.js \
+  --ruleset-name 'EXISTING_RULESET_NAME' \
+  --repair-ruleset-id EXISTING_RULESET_ID \
+  --expected-ruleset-updated-at 'REVIEWED_UPDATED_AT' \
+  --apply-ruleset \
+  --acknowledge-ruleset-change
+```
+
+The operator must exclude concurrent administrator edits while running this command. The script checks the exact repository, current default branch `main`, Ruleset id/name/update marker, active branch scope and administrator-visible zero bypass actors; re-reads the complete snapshot immediately before the update; changes only the exact `~DEFAULT_BRANCH` include to `refs/heads/main` and enables `dismiss_stale_reviews_on_push`; preserves all other rules and parameters; and compares the re-read live configuration to the proposed payload before generating a lock candidate. Broader scope, exclusions, duplicate rules, stale revisions, missing protection, unexpected server normalization, or hidden bypass actors are rejected. The GitHub Rulesets update is not an atomic compare-and-swap; a concurrent administrator must not edit the Ruleset during repair. A successful update is not automatically rolled back if subsequent verification fails. Inspect live state and generate a fresh reviewed candidate instead of blindly retrying.
+
+The output must be a new file. Existing files, symlinks and the checked-in Governance Lock are refused before any GitHub request; a final exclusive write prevents an output-path race from overwriting data.
+
 The script uses the operator's locally authenticated `gh` process and does not accept, print or persist GitHub/OpenAI secrets.
 
 The first real calibration is a separate explicit action and is always fixed to `promotion_mode=false`:
@@ -97,7 +114,7 @@ node scripts/promotion-authority-bootstrap.js \
   --acknowledge-historical-execution
 ```
 
-It dispatches `promotion-model-eval.yml` on `main` with `codex_version=latest`, empty model/verifier overrides and explicit historical-execution acknowledgement. Optional `--codex-version x.y.z`, `--model`, and `--verifier-model` values are passed only as workflow inputs. The script never reads or forwards the repository model secret; GitHub Actions resolves the protected secret inside the live-model step.
+It dispatches `promotion-model-eval.yml` on `main` with `codex_version=latest`, empty model/verifier overrides and explicit historical-execution acknowledgement. Optional `--codex-version x.y.z`, `--model`, and `--verifier-model` values are passed only as workflow inputs. OpenAI mode requires `CODEX_DEBUG_CANARY_OPENAI_API_KEY`; compatible mode requires `CODEX_DEBUG_CANARY_PROVIDER_API_KEY` plus the exact administrator-configured HTTPS `CODEX_DEBUG_CANARY_PROVIDER_BASE_URL` Actions variable. There is no shared secret fallback. The script never reads or forwards the repository model secret; GitHub Actions resolves the protected secret inside the live-model step.
 
 Both actions may be requested in one operator invocation by supplying both action/acknowledgement pairs. The calibration remains non-authoritative even if the Ruleset was just created because the reviewed lock still requires a normal PR + exact-head/main CI before `promotion_mode=true` can pass.
 
