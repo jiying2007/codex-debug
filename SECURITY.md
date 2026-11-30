@@ -32,6 +32,7 @@ Every failure input may be attacker controlled: logs, source snippets, commit su
 - A verified fix does not automatically confirm a root-cause hypothesis; only a verifier-supported hypothesis may transition to `confirmed` when runtime evidence also succeeds.
 - VS Code execution surfaces require Workspace Trust.
 - Provider secret values are sourced through environment/auth configuration and are not accepted as CLI secret values.
+- Promotion canaries accept only the dedicated credential for the selected provider mode; shared API-key and cross-provider fallback are forbidden. An OpenAI-compatible canary endpoint must exactly match a repository-admin configured credential-free HTTPS URL before the model credential is injected.
 - While lifecycle is `development`, CI enforces a publication boundary: no release/publish workflow, `pull_request_target`, write-level contents/packages/id-token permission, npm/vsce/ovsx publish, GitHub release, or Git push surface may appear.
 
 ## Promotion provenance versus historical execution
