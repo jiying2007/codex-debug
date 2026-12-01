@@ -78,11 +78,26 @@ test('repository governance rejects weak or missing reviewed rulesets',()=>{
   assert.equal(receipt([visible(ruleset({enforcement:'disabled'}))],governanceLock).ready,false);
 });
 
-test('checked-in governance lock stays valid but deliberately unreviewed until an admin snapshot exists',()=>{
-  const draft=JSON.parse(fs.readFileSync(path.join(__dirname,'..','quality','promotion-repository-governance-lock.json'),'utf8'));
-  assert.equal(draft.reviewed,false);assert.equal(draft.ruleset,null);
+test('checked-in governance lock validates in either lifecycle state without assuming permanent draft',()=>{
+  const current=JSON.parse(fs.readFileSync(path.join(__dirname,'..','quality','promotion-repository-governance-lock.json'),'utf8'));
+  const expected={expectedRepository:REPO,expectedBranch:'main',expectedRequiredCheck:'CI Gate'};
+  assert.equal(typeof current.reviewed,'boolean');
+  assert.doesNotThrow(()=>validateGovernanceLock(current,{...expected,requireReviewed:false}));
+  if(current.reviewed){
+    assert.doesNotThrow(()=>validateGovernanceLock(current,{...expected,requireReviewed:true}));
+    assert.equal(current.ruleset.bypassActorCount,0);
+  }else{
+    assert.equal(current.ruleset,null);
+    assert.throws(()=>validateGovernanceLock(current,{...expected,requireReviewed:true}),/not reviewed/);
+  }
+});
+
+test('explicit draft lock cannot grant reviewed governance even after a real lock is merged',()=>{
+  const draft={schemaVersion:1,kind:'codex-debug-promotion-repository-governance-lock',reviewed:false,repository:REPO,branch:'main',requiredCheck:'CI Gate',ruleset:null};
+  draft.lockDigest=stableDigest(draft);
   assert.doesNotThrow(()=>validateGovernanceLock(draft,{expectedRepository:REPO,expectedBranch:'main',expectedRequiredCheck:'CI Gate',requireReviewed:false}));
   assert.throws(()=>validateGovernanceLock(draft,{requireReviewed:true}),/not reviewed/);
+  assert.throws(()=>receipt([visible()],draft),/not reviewed/);
 });
 
 test('receipt and governance lock tampering remain digest-bound',()=>{
