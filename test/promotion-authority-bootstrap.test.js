@@ -124,3 +124,111 @@ test('bootstrap parser rejects unknown flags, invalid Codex versions, and unsafe
   assert.throws(()=>validateArgs({...parseArgs([]),providerMode:'openai-compatible',providerBaseUrl:'https://user:pass@relay.example/v1'}),/must not contain credentials/);
   assert.throws(()=>validateArgs({...parseArgs([]),providerMode:'openai',providerBaseUrl:'https://relay.example/v1'}),/must be empty/);
 });
+
+test('existing dynamic main Ruleset is repaired in place with an exact reviewed revision and no weaker rules',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-repair-')),output=path.join(dir,'lock.json'),calls=[];
+  const detail=adminRuleset({conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}}});
+  detail.rules=detail.rules.map(rule=>rule.type==='pull_request'?{...rule,parameters:{...rule.parameters,required_approving_review_count:2,dismiss_stale_reviews_on_push:false,allowed_merge_methods:['merge','squash']}}:rule);
+  detail.rules.push({type:'required_linear_history'});
+  let live=detail;
+  const args={...applyArgs(output),repairRulesetId:String(detail.id),expectedRulesetUpdatedAt:detail.updated_at};
+  const runGh=(values,options={})=>{
+    calls.push(values);
+    if(values[1]===`repos/${REPO}`)return JSON.stringify({full_name:REPO,default_branch:'main'});
+    if(values.includes('PUT')){
+      const payload=JSON.parse(options.input);
+      assert.equal(payload.name,detail.name);assert.equal(payload.enforcement,'active');
+      assert.deepEqual(payload.conditions,{ref_name:{include:['refs/heads/main'],exclude:[]}});
+      assert.deepEqual(payload.bypass_actors,[]);
+      assert.deepEqual(payload.rules,detail.rules.map(rule=>rule.type==='pull_request'?{...rule,parameters:{...rule.parameters,dismiss_stale_reviews_on_push:true}}:rule));
+      live={...detail,...payload,updated_at:'2026-09-07T05:02:00Z'};
+      return JSON.stringify(live);
+    }
+    if(values[1]===`repos/${REPO}/rulesets/${detail.id}`)return JSON.stringify(live);
+    throw new Error('unexpected gh request');
+  };
+  try{
+    const result=ensureRuleset(args,runGh);
+    assert.equal(result.created,false);assert.equal(result.updated,true);assert.equal(result.rulesetId,detail.id);
+    assert.equal(calls.filter(values=>values.includes('PUT')).length,1);
+    assert.equal(calls.some(values=>values.includes('POST')),false);
+    assert.equal(JSON.parse(fs.readFileSync(output,'utf8')).ruleset.updatedAt,live.updated_at);
+    assert.throws(()=>ensureRuleset(args,runGh),/already exists/);
+    assert.equal(calls.filter(values=>values.includes('PUT')).length,1);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('existing Ruleset repair refuses stale revision, wrong source, renamed default branch, bypass actors and broader branch scope before PUT',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-repair-')),output=path.join(dir,'lock.json');
+  const detail=adminRuleset({conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}}});
+  const args={...applyArgs(output),repairRulesetId:String(detail.id),expectedRulesetUpdatedAt:detail.updated_at};
+  try{
+    for(const [live,defaultBranch,error] of [
+      [{...detail,updated_at:'2026-09-07T05:02:00Z'},'main',/changed since/],
+      [{...detail,source:'other/repo'},'main',/repository mismatch/],
+      [detail,'dev',/default branch/],
+      [{...detail,bypass_actors:[{actor_id:1}]},'main',/empty bypass_actors/],
+      [{...detail,conditions:{ref_name:{include:['~DEFAULT_BRANCH','refs/heads/release'],exclude:[]}}},'main',/will not narrow/],
+      [{...detail,conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:['refs/heads/dev']}}},'main',/will not rewrite/]
+    ]){
+      const runGh=(values)=>{assert.equal(values.includes('PUT'),false);return JSON.stringify(values[1]===`repos/${REPO}`?{full_name:REPO,default_branch:defaultBranch}:live);};
+      assert.throws(()=>ensureRuleset(args,runGh),error);
+      assert.equal(fs.existsSync(output),false);
+    }
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('repair rechecks the reviewed live snapshot before mutation and refuses drift',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-repair-')),output=path.join(dir,'lock.json');
+  const detail=adminRuleset({conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}}});
+  let reads=0;
+  try{
+    const runGh=(values)=>{
+      assert.equal(values.includes('PUT'),false);
+      if(values[1]===`repos/${REPO}`)return JSON.stringify({full_name:REPO,default_branch:'main'});
+      return JSON.stringify(++reads===1?detail:{...detail,updated_at:'2026-09-07T05:02:00Z'});
+    };
+    assert.throws(()=>ensureRuleset({...applyArgs(output),repairRulesetId:String(detail.id),expectedRulesetUpdatedAt:detail.updated_at},runGh),/changed during/);
+    assert.equal(fs.existsSync(output),false);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('candidate cannot overwrite the checked-in lock, existing files or dangling symlinks',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-lock-'));
+  try{
+    const existing=path.join(dir,'lock.json');fs.writeFileSync(existing,'keep');
+    const noGh=()=>{throw Error('must fail before gh');};
+    assert.throws(()=>ensureRuleset(applyArgs(existing),noGh),/already exists/);
+    assert.equal(fs.readFileSync(existing,'utf8'),'keep');
+    assert.throws(()=>ensureRuleset(applyArgs(path.join(__dirname,'..','quality','promotion-repository-governance-lock.json')),noGh),/checked-in/);
+    if(process.platform!=='win32'){
+      const alias=path.join(dir,'alias');fs.symlinkSync(path.join(dir,'missing'),alias);
+      assert.throws(()=>ensureRuleset(applyArgs(alias),noGh),/already exists/);
+      assert.equal(fs.existsSync(path.join(dir,'missing')),false);
+    }
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('malformed or duplicated explicit repair flags cannot fall through to creation',()=>{
+  for(const flag of ['--repair-ruleset-id','--expected-ruleset-updated-at']){
+    assert.throws(()=>parseArgs(['--apply-ruleset','--acknowledge-ruleset-change',flag]),/requires a value/);
+    assert.throws(()=>parseArgs([flag,'--apply-ruleset']),/requires a value/);
+    assert.throws(()=>parseArgs([flag,'123',flag,'456']),/only once/);
+  }
+  assert.throws(()=>validateArgs({...parseArgs(['--repair-ruleset-id','123']),applyRuleset:true,acknowledgeRulesetChange:true}),/updated-at is required/);
+});
+
+test('creation refuses a differently named active main Ruleset and incomplete inventory',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-lock-')),output=path.join(dir,'lock.json');
+  const detail=adminRuleset({name:'Codex Safe main protection',conditions:{ref_name:{include:['~DEFAULT_BRANCH'],exclude:[]}}});
+  try{
+    const runGh=(values)=>{
+      assert.equal(values.includes('POST'),false);
+      if(values[1].includes('?per_page=100'))return JSON.stringify([{id:detail.id,name:detail.name,target:'branch',enforcement:'active'}]);
+      return JSON.stringify(detail);
+    };
+    assert.throws(()=>ensureRuleset(applyArgs(output),runGh),/Existing active main Ruleset/);
+    assert.throws(()=>ensureRuleset(applyArgs(output),()=>JSON.stringify(Array.from({length:100},(_,id)=>({id:id+1})))),/inventory may be truncated/);
+    assert.equal(fs.existsSync(output),false);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
