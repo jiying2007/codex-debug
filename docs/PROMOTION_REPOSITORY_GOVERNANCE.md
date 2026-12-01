@@ -21,7 +21,7 @@ The contract uses two phases:
 
 Any later ruleset edit invalidates the lock and requires a new administrator snapshot/review. This includes a bypass-actor change because it changes the reviewed ruleset version/update marker; if a runtime token unexpectedly can see non-empty bypass actors, the verifier also rejects them directly.
 
-The checked-in development lock at `quality/promotion-repository-governance-lock.json` intentionally starts with `reviewed=false` and `ruleset=null`. It cannot authorize promotion.
+The development lock at `quality/promotion-repository-governance-lock.json` initially used `reviewed=false` and `ruleset=null`. The administrator-reviewed lock now records Ruleset `27347666`, revision `2026-12-01T18:01:19.858+08:00`, and its exact public projection and administrator snapshot digests. This completes the checked-in governance evidence input only; it does not establish same-run live governance, calibration, admission, lifecycle activation or release authority.
 
 ## Required main ruleset
 
@@ -147,4 +147,4 @@ Both the lock sidecar and runtime receipt are retained with promotion artifacts.
 
 ## Current development state
 
-Until an administrator creates the required ruleset and a reviewed lock is merged, `promotion_mode=true` must fail at repository governance. `promotion_mode=false` calibration remains intentionally available. This is deliberate fail-closed behavior.
+The existing Ruleset has been repaired in place by the repository administrator and the reviewed lock records the live snapshot. `promotion_mode=true` still requires a matching same-run live Governance Receipt and every other admission prerequisite. A changed or absent rule must fail closed; `promotion_mode=false` calibration remains intentionally available with an independent protected model credential.

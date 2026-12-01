@@ -25,9 +25,19 @@ test('checked-in development state stays fail-closed without Qualification',()=>
   const receipt=buildReadinessReceipt({qualification:null});
   assert.equal(receipt.deterministicReady,false);
   assert.deepEqual(receipt.deterministicBlockers,['qualification-missing']);
-  for(const blocker of ['live-model-calibration-missing','admission-policy-unreviewed','token-policy-uncalibrated','governance-lock-unreviewed','promotion-eligibility-unreviewed','lifecycle-not-active','immutable-releases-platform-unverified'])assert.ok(receipt.externalAuthorityBlockers.includes(blocker));
+  for(const blocker of ['live-model-calibration-missing','admission-policy-unreviewed','token-policy-uncalibrated','promotion-eligibility-unreviewed','lifecycle-not-active','immutable-releases-platform-unverified'])assert.ok(receipt.externalAuthorityBlockers.includes(blocker));
+  assert.equal(receipt.externalAuthorityBlockers.includes('governance-lock-unreviewed'),governanceLock.reviewed!==true||!governanceLock.ruleset);
   assert.equal(receipt.promotionAuthorized,false);
   assert.match(receipt.receiptDigest,/^[0-9a-f]{64}$/);
+});
+
+test('explicit draft governance lock remains blocked independently of the checked-in lifecycle',()=>{
+  const draft={schemaVersion:1,kind:'codex-debug-promotion-repository-governance-lock',reviewed:false,repository:'jiying2007/codex-debug',branch:'main',requiredCheck:'CI Gate',ruleset:null};
+  draft.lockDigest=stableDigest(draft);
+  const result=buildReadinessReceipt({qualification:syntheticQualification(),repositoryGovernanceLock:draft});
+  assert.equal(result.deterministicReady,true);
+  assert.ok(result.externalAuthorityBlockers.includes('governance-lock-unreviewed'));
+  assert.equal(result.promotionAuthorized,false);
 });
 
 test('current exact Qualification closes deterministic work but never grants external authority',()=>{

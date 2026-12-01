@@ -50,7 +50,7 @@ The first line is architecture-first. Marketplace publication is not the milesto
 - [ ] review live false-fix and patch-applicability results across all reviewed evaluation views
 - [ ] calibrate token usage and choose an evidence-based finite `maximumTokensPerCase`
 - [ ] update `quality/promotion-admission-policy.json` to `reviewed=true`, calibrated token policy and reviewed quality thresholds
-- [ ] create the required active main Ruleset and merge its administrator-snapshot-derived reviewed Governance Lock
+- [x] repair the existing active main Ruleset and retain its administrator-snapshot-derived reviewed Governance Lock (repository configuration and lock reviewed; same-run live governance revalidation remains required)
 - [ ] explicitly review the separate `promotionEligible=true` corpus change only after calibration evidence is acceptable
 - [ ] run `Promotion Model Evaluation` with `promotion_mode=true` and require same-run Governance Receipt + Qualification + live model evidence + `PROMOTION_ADMISSION.json` v2 ready
 - [ ] broader native/minidump, Cortex-M optimized/LTO, Android ABI/vendor and kernel module/architecture corpora
