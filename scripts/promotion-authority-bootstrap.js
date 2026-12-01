@@ -208,10 +208,14 @@ function ensureRuleset(args,runGh=defaultRunGh){
     if(!summary){
       for(const item of summaries){
         if(item?.target!=='branch'||item?.enforcement!=='active')continue;
-        const existing=fetchRuleset(args.repository,item.id,runGh),{include,exclude}=refConditions(existing);
+        const existing=fetchRuleset(args.repository,item.id,runGh),{include,exclude,valid}=refConditions(existing);
+        // Unsupported patterns cannot establish that an active rule is unrelated.
+        if(!valid||[...include,...exclude].some(p=>refPatternMatches(p,'refs/heads/main','main')===null)){
+          throw new Error(`Existing active Ruleset ${existing.id} has unknown branch coverage; explicitly select it by id`);
+        }
         // Treat a dynamic default target conservatively as potential main
         // protection rather than creating an accidental parallel Ruleset.
-        if(include.some(p=>refPatternMatches(p,'refs/heads/main','main'))&&!exclude.some(p=>p!=='~DEFAULT_BRANCH'&&refPatternMatches(p,'refs/heads/main','main'))){
+        if(include.some(p=>refPatternMatches(p,'refs/heads/main','main')===true)&&!exclude.some(p=>p!=='~DEFAULT_BRANCH'&&refPatternMatches(p,'refs/heads/main','main')===true)){
           throw new Error(`Existing active main Ruleset ${existing.id}; explicitly select it by name or use --repair-ruleset-id`);
         }
       }

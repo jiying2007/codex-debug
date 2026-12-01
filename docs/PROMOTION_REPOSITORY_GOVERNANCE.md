@@ -29,6 +29,8 @@ The administrator-reviewed ruleset must be an **active branch ruleset** that pro
 
 - `conditions.ref_name.include=["refs/heads/main"]` (or another stable explicit/wildcard rule that actually covers main);
 - no `~DEFAULT_BRANCH` token in either the include or exclude set;
+- the ruleset must be owned by the exact repository (`source_type=Repository`, `source=owner/name`); malformed conditions and duplicate rule types are rejected;
+- the supported branch proof uses literal refs, `~ALL`, and single `*`/`?` wildcards with GitHub's `FNM_PATHNAME` behavior (no matching `/`); complex globstar, character-set or otherwise unknown patterns in either include or exclude fail closed instead of being treated as a nonmatch;
 - `pull_request`;
 - `pull_request.parameters.dismiss_stale_reviews_on_push=true`;
 - `required_status_checks` containing exact context `CI Gate` **exactly once**;
@@ -39,6 +41,8 @@ The administrator-reviewed ruleset must be an **active branch ruleset** that pro
 - `bypass_actors=[]` in the administrator-visible snapshot.
 
 Promotion governance deliberately rejects `~DEFAULT_BRANCH`. GitHub resolves that token dynamically against the repository's current default branch. If the repository default branch were ever renamed away from `main`, a ruleset using `~DEFAULT_BRANCH` could silently stop protecting main without the ruleset JSON itself changing. The reviewed lock therefore requires stable explicit main targeting rather than inferring default-branch identity from the branch being checked.
+
+See [GitHub Ruleset fnmatch syntax](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository#using-fnmatch-syntax). This intentionally conservative subset is a promotion proof, not a full GitHub fnmatch engine. Prefer the exact explicit main ref for promotion.
 
 The integration binding matters because GitHub Rulesets otherwise permit a required status check to accept a matching context from any source. Promotion requires the aggregate `CI Gate` specifically from GitHub Actions, not merely any status/check named `CI Gate`. The reviewed public-projection digest includes the `integration_id`, so changing or removing the expected source invalidates the Governance Lock.
 
