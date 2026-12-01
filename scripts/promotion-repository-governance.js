@@ -15,15 +15,22 @@ const ISO_UTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const LOCK_KIND='codex-debug-promotion-repository-governance-lock';
 
 function escapeRegex(value){return String(value).replace(/[.+^${}()|[\]\\]/g,'\\$&');}
+// GitHub uses fnmatch with FNM_PATHNAME: single wildcards never cross '/'.
+// Only the auditable literal/single-wildcard subset can prove coverage.
+// A null result means unsupported/unknown, not a nonmatching exclusion.
 function refPatternMatches(pattern,ref,defaultBranch){
   if(pattern==='~ALL')return true;
   if(pattern==='~DEFAULT_BRANCH')return ref===`refs/heads/${defaultBranch}`;
-  const re=`^${escapeRegex(pattern).replace(/\*/g,'.*').replace(/\?/g,'.')}$`;
+  if(typeof pattern!=='string'||!pattern.startsWith('refs/')||pattern.length>1024||
+    pattern.includes('**')||/[\[\]\\]/.test(pattern))return null;
+  const re=`^${escapeRegex(pattern).replace(/\*/g,'[^/]*').replace(/\?/g,'[^/]')}$`;
   return new RegExp(re).test(ref);
 }
 function refConditions(ruleset){
-  const condition=ruleset?.conditions?.ref_name||{};
-  return {include:Array.isArray(condition.include)?condition.include:[],exclude:Array.isArray(condition.exclude)?condition.exclude:[]};
+  const condition=ruleset?.conditions?.ref_name;
+  const valid=Array.isArray(condition?.include)&&Array.isArray(condition?.exclude)&&
+    condition.include.length>0&&[...condition.include,...condition.exclude].every(p=>typeof p==='string'&&p.length>0);
+  return {include:Array.isArray(condition?.include)?condition.include:[],exclude:Array.isArray(condition?.exclude)?condition.exclude:[],valid};
 }
 function usesDynamicDefaultBranch(ruleset){
   const {include,exclude}=refConditions(ruleset);
@@ -31,8 +38,10 @@ function usesDynamicDefaultBranch(ruleset){
 }
 function targetsBranch(ruleset,branch){
   if(ruleset?.target!=='branch'||ruleset?.enforcement!=='active'||usesDynamicDefaultBranch(ruleset))return false;
-  const ref=`refs/heads/${branch}`,{include,exclude}=refConditions(ruleset);
-  return include.some(x=>refPatternMatches(x,ref,''))&&!exclude.some(x=>refPatternMatches(x,ref,''));
+  const ref=`refs/heads/${branch}`,{include,exclude,valid}=refConditions(ruleset);
+  if(!valid)return false;
+  const included=include.map(x=>refPatternMatches(x,ref,'')),excluded=exclude.map(x=>refPatternMatches(x,ref,''));
+  return included.includes(true)&&included.every(x=>x!==null)&&excluded.every(x=>x===false);
 }
 function requiredCheckEntries(rule){return Array.isArray(rule?.parameters?.required_status_checks)?rule.parameters.required_status_checks:[];}
 function requiredCheckContexts(rule){return requiredCheckEntries(rule).map(x=>String(x?.context||'')).filter(Boolean);}
@@ -50,11 +59,15 @@ function publicRulesetProjection(ruleset){
     rules:Array.isArray(ruleset?.rules)?ruleset.rules:[]
   };
 }
-function ruleGaps(ruleset,branch,requiredCheck,{requireBypassVisibility=false}={}){
+function ruleGaps(ruleset,branch,requiredCheck,{requireBypassVisibility=false,expectedRepository=''}={}){
   const gaps=[];
+  if(expectedRepository&&(ruleset?.source_type!=='Repository'||ruleset?.source!==expectedRepository))gaps.push('ruleset source must be the exact repository');
+  const refs=refConditions(ruleset);
+  if(!refs.valid||[...refs.include,...refs.exclude].some(p=>refPatternMatches(p,`refs/heads/${branch}`,branch)===null))gaps.push('ruleset ref patterns are malformed or unsupported for promotion proof');
   if(usesDynamicDefaultBranch(ruleset))gaps.push('ruleset must not use ~DEFAULT_BRANCH; promotion governance requires stable explicit main targeting');
   if(!targetsBranch(ruleset,branch))gaps.push(`ruleset must be active and target ${branch}`);
-  const rules=Array.isArray(ruleset?.rules)?ruleset.rules:[],byType=new Map(rules.map(x=>[x.type,x])),pull=byType.get('pull_request'),status=byType.get('required_status_checks');
+  const rules=Array.isArray(ruleset?.rules)?ruleset.rules:[],byType=new Map(rules.map(x=>[x?.type,x])),pull=byType.get('pull_request'),status=byType.get('required_status_checks');
+  if(rules.some(x=>!x||typeof x.type!=='string'||!x.type)||byType.size!==rules.length)gaps.push('ruleset contains malformed or duplicate rule types');
   const checks=requiredCheckContexts(status);
   if(!pull)gaps.push('pull_request rule missing');
   else if(pull.parameters?.dismiss_stale_reviews_on_push!==true)gaps.push('pull_request dismiss_stale_reviews_on_push must be true');
@@ -100,7 +113,7 @@ function validateGovernanceLock(lock,{expectedRepository='',expectedBranch='',ex
 function createGovernanceLock({repository,branch='main',requiredCheck='CI Gate',ruleset,reviewedAt=new Date().toISOString()}={}){
   assert.ok(String(repository||'').includes('/'),'repository governance lock repository must be owner/name');
   assert.ok(ISO_UTC.test(new Date(reviewedAt).toISOString()),'repository governance lock reviewedAt must be canonical UTC');
-  const {gaps}=ruleGaps(ruleset,branch,requiredCheck,{requireBypassVisibility:true});
+  const {gaps}=ruleGaps(ruleset,branch,requiredCheck,{requireBypassVisibility:true,expectedRepository:repository});
   assert.deepEqual(gaps,[],`repository governance admin snapshot is not acceptable: ${gaps.join('; ')}`);
   assert.ok(Number.isInteger(ruleset?.id)&&ruleset.id>0,'repository governance ruleset id is invalid');
   assert.ok(!Number.isNaN(Date.parse(String(ruleset?.updated_at||''))),'repository governance ruleset updated_at is required');
@@ -116,7 +129,7 @@ function evaluateGovernance({repository,branch='main',sourceSha,rulesets,lock,re
   const gaps=[],satisfying=[],matched=(rulesets||[]).filter(x=>String(x?.id)===String(lock.ruleset.id));
   if(!matched.length)gaps.push(`reviewed ruleset ${lock.ruleset.id} is not present in live repository rulesets`);
   for(const ruleset of matched){
-    const local=ruleGaps(ruleset,branch,requiredCheck).gaps;
+    const local=ruleGaps(ruleset,branch,requiredCheck,{expectedRepository:repository}).gaps;
     if(String(ruleset.updated_at||'')!==lock.ruleset.updatedAt)local.push('ruleset updated_at differs from reviewed governance lock');
     const projectionDigest=stableDigest(publicRulesetProjection(ruleset));
     if(projectionDigest!==lock.ruleset.publicProjectionDigest)local.push('ruleset public projection differs from reviewed governance lock');

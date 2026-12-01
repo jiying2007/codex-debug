@@ -108,3 +108,40 @@ test('promotion workflow requires reviewed governance lock before historical exe
   assert.doesNotMatch(workflow,/GOVERNANCE_(?:TOKEN|PAT)|ADMIN_(?:TOKEN|PAT)/i,'promotion workflow must not receive an administration credential');
   assert.match(workflow,/permissions:\s*\n\s+contents:\s*read\b/);assert.doesNotMatch(workflow,/\bcontents:\s*write\b/i);assert.doesNotMatch(workflow,/\bgit\s+push\b/i);
 });
+
+
+test('promotion matches the supported fnmatch subset without crossing path separators or ignoring unknown exclusions',()=>{
+  const ref='refs/heads/main';
+  assert.equal(refPatternMatches('refs/*',ref,'main'),false);
+  assert.equal(refPatternMatches('refs/heads?main',ref,'main'),false);
+  assert.equal(refPatternMatches('refs/heads/m?in',ref,'main'),true);
+  assert.equal(refPatternMatches('refs/heads/m*',ref,'main'),true);
+  assert.equal(refPatternMatches('refs/heads/[m]ain',ref,'main'),null);
+  assert.equal(refPatternMatches('refs/**/main',ref,'main'),null);
+  assert.equal(refPatternMatches(null,ref,'main'),null);
+  for(const ref_name of [
+    {include:['refs/*'],exclude:[]},
+    {include:[ref],exclude:['refs/heads/[m]ain']},
+    {include:[ref],exclude:['refs/**/main']},
+    {include:[ref],exclude:null},
+    {include:[ref],exclude:[null]}
+  ]){
+    const value=ruleset({conditions:{ref_name}});
+    assert.equal(targetsBranch(value,'main'),false);
+    assert.throws(()=>lock(value),/ruleset.*(?:target main|unsupported)/);
+  }
+  assert.equal(targetsBranch(ruleset({conditions:{ref_name:{include:[ref],exclude:['refs/*']}}}),'main'),true);
+});
+
+test('lock generation and live receipt require exact repository source and unique rule types',()=>{
+  for(const source of [{source:'other/repo'},{source_type:'Organization'},{source:undefined}]){
+    const value=ruleset(source);
+    assert.throws(()=>lock(value),/exact repository/);
+    assert.equal(receipt([visible(value)]).ready,false);
+  }
+  const duplicate=ruleset();
+  duplicate.rules.push({type:'pull_request',parameters:{dismiss_stale_reviews_on_push:true}});
+  assert.throws(()=>lock(duplicate),/duplicate rule types/);
+  const malformed=ruleset();malformed.rules.push(null);
+  assert.throws(()=>lock(malformed),/malformed or duplicate rule types/);
+});

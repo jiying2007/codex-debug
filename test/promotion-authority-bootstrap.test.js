@@ -232,3 +232,18 @@ test('creation refuses a differently named active main Ruleset and incomplete in
     assert.equal(fs.existsSync(output),false);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('unknown active ref pattern coverage cannot justify creating a second Ruleset',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'codex-debug-unknown-ref-')),output=path.join(dir,'lock.json');
+  const detail=adminRuleset({name:'Other protected rule',conditions:{ref_name:{include:['refs/heads/[m]ain'],exclude:[]}}});
+  try{
+    const runGh=(values)=>{
+      assert.equal(values.includes('POST'),false);
+      if(values[1].includes('?per_page=100'))return JSON.stringify([{id:detail.id,name:detail.name,target:'branch',enforcement:'active'}]);
+      return JSON.stringify(detail);
+    };
+    assert.throws(()=>ensureRuleset(applyArgs(output),runGh),/unknown branch coverage/);
+    assert.equal(fs.existsSync(output),false);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
